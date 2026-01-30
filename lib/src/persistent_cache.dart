@@ -12,20 +12,23 @@ class CacheEntry<T> {
   final DateTime expireTime;
   final DateTime createTime;
   final int size;
+  final bool permanent;
 
   CacheEntry({
     required this.value,
     required this.expireTime,
     required this.size,
+    this.permanent = false,
   }) : createTime = DateTime.now();
 
-  bool get isExpired => DateTime.now().isAfter(expireTime);
+  bool get isExpired => permanent ? false : DateTime.now().isAfter(expireTime);
 
   Map<String, dynamic> toJson() {
     return {
       'expireTime': expireTime.toIso8601String(),
       'createTime': createTime.toIso8601String(),
       'size': size,
+      'permanent': permanent,
     };
   }
 
@@ -34,6 +37,7 @@ class CacheEntry<T> {
       value: null as T,
       expireTime: DateTime.parse(json['expireTime'] as String),
       size: json['size'] as int,
+      permanent: json['permanent'] as bool? ?? false,
     );
   }
 }
@@ -43,12 +47,14 @@ class _CacheIndexItem {
   final DateTime expireTime;
   final DateTime createTime;
   final int size;
+  final bool permanent;
 
   _CacheIndexItem({
     required this.key,
     required this.expireTime,
     required this.createTime,
     required this.size,
+    this.permanent = false,
   });
 
   Map<String, dynamic> toJson() {
@@ -57,6 +63,7 @@ class _CacheIndexItem {
       'expireTime': expireTime.toIso8601String(),
       'createTime': createTime.toIso8601String(),
       'size': size,
+      'permanent': permanent,
     };
   }
 
@@ -66,10 +73,11 @@ class _CacheIndexItem {
       expireTime: DateTime.parse(json['expireTime'] as String),
       createTime: DateTime.parse(json['createTime'] as String),
       size: json['size'] as int,
+      permanent: json['permanent'] as bool? ?? false,
     );
   }
 
-  bool get isExpired => DateTime.now().isAfter(expireTime);
+  bool get isExpired => permanent ? false : DateTime.now().isAfter(expireTime);
 }
 
 class PersistentCache<T> {
@@ -151,7 +159,12 @@ class PersistentCache<T> {
   }
 
   void _sortByExpire() {
-    _sortedByExpire.sort((a, b) => a.expireTime.compareTo(b.expireTime));
+    _sortedByExpire.sort((a, b) {
+      if (a.permanent && !b.permanent) return 1;
+      if (!a.permanent && b.permanent) return -1;
+      if (a.permanent && b.permanent) return 0;
+      return a.expireTime.compareTo(b.expireTime);
+    });
   }
 
   Future<void> _cleanExpired() async {
@@ -160,7 +173,7 @@ class PersistentCache<T> {
 
     for (int i = 0; i < _sortedByExpire.length; i++) {
       final item = _sortedByExpire[i];
-      if (now.isAfter(item.expireTime)) {
+      if (!item.permanent && now.isAfter(item.expireTime)) {
         expiredKeys.add(item.key);
       } else {
         break;
@@ -169,8 +182,10 @@ class PersistentCache<T> {
 
     for (final key in expiredKeys) {
       await _deleteCacheFile(key);
-      _index.remove(key);
-      _sortedByExpire.removeAt(0);
+      final indexItem = _index.remove(key);
+      if (indexItem != null) {
+        _sortedByExpire.remove(indexItem);
+      }
     }
 
     if (expiredKeys.isNotEmpty) {
@@ -191,6 +206,7 @@ class PersistentCache<T> {
     String key,
     T value, {
     Duration? duration,
+    bool permanent = false,
     void Function(T value, String key)? onExpire,
   }) async {
     final expireTime = duration != null
@@ -205,6 +221,7 @@ class PersistentCache<T> {
       value: value,
       expireTime: expireTime,
       size: size,
+      permanent: permanent,
     );
 
     final indexItem = _CacheIndexItem(
@@ -212,6 +229,7 @@ class PersistentCache<T> {
       expireTime: expireTime,
       createTime: entry.createTime,
       size: size,
+      permanent: permanent,
     );
 
     try {

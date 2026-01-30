@@ -66,11 +66,13 @@ class CachedResponse<T> {
   final T data;
   final DateTime timestamp;
   final int statusCode;
+  final bool permanent;
 
   CachedResponse({
     required this.data,
     required this.timestamp,
     required this.statusCode,
+    this.permanent = false,
   });
 
   bool get isExpired {
@@ -82,6 +84,7 @@ class CachedResponse<T> {
       'data': data,
       'timestamp': timestamp.toIso8601String(),
       'statusCode': statusCode,
+      'permanent': permanent,
     };
   }
 
@@ -90,6 +93,7 @@ class CachedResponse<T> {
       data: json['data'] as T,
       timestamp: DateTime.parse(json['timestamp'] as String),
       statusCode: json['statusCode'] as int,
+      permanent: json['permanent'] as bool? ?? false,
     );
   }
 }
@@ -146,6 +150,7 @@ class PersistentApiCache<T> {
     String key,
     T data, {
     Duration? duration,
+    bool permanent = false,
     String? group,
     int statusCode = 200,
   }) async {
@@ -158,12 +163,14 @@ class PersistentApiCache<T> {
       data: data,
       timestamp: DateTime.now(),
       statusCode: statusCode,
+      permanent: permanent,
     );
 
     await _cache.add(
       key,
       cachedResponse,
       duration: cacheDuration,
+      permanent: permanent,
       onExpire: (value, k) {
         if (group != null) {
           _groups[group]?.remove(k);
