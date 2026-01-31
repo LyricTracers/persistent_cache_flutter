@@ -67,12 +67,14 @@ class CachedResponse<T> {
   final DateTime timestamp;
   final int statusCode;
   final bool permanent;
+  final String? group;
 
   CachedResponse({
     required this.data,
     required this.timestamp,
     required this.statusCode,
     this.permanent = false,
+    this.group,
   });
 
   bool get isExpired {
@@ -85,6 +87,7 @@ class CachedResponse<T> {
       'timestamp': timestamp.toIso8601String(),
       'statusCode': statusCode,
       'permanent': permanent,
+      'group': group,
     };
   }
 
@@ -94,6 +97,7 @@ class CachedResponse<T> {
       timestamp: DateTime.parse(json['timestamp'] as String),
       statusCode: json['statusCode'] as int,
       permanent: json['permanent'] as bool? ?? false,
+      group: json['group'] as String?,
     );
   }
 }
@@ -125,6 +129,21 @@ class PersistentApiCache<T> {
 
   Future<void> init() async {
     await _cache.init();
+    await _restoreGroups();
+  }
+
+  Future<void> _restoreGroups() async {
+    _groups.clear();
+    final all = await _cache.getAll();
+    for (final entry in all.entries) {
+      final cachedResponse = entry.value;
+      if (cachedResponse.group != null) {
+        _groups.putIfAbsent(cachedResponse.group!, () => []);
+        if (!_groups[cachedResponse.group]!.contains(entry.key)) {
+          _groups[cachedResponse.group]!.add(entry.key);
+        }
+      }
+    }
   }
 
   Future<T?> get(
@@ -164,6 +183,7 @@ class PersistentApiCache<T> {
       timestamp: DateTime.now(),
       statusCode: statusCode,
       permanent: permanent,
+      group: group,
     );
 
     await _cache.add(
@@ -183,6 +203,11 @@ class PersistentApiCache<T> {
       if (!_groups[group]!.contains(key)) {
         _groups[group]!.add(key);
       }
+    }
+
+    final oldGroup = getGroupKeyByCacheKey(key);
+    if (oldGroup != null && oldGroup != group) {
+      _groups[oldGroup]?.remove(key);
     }
   }
 
