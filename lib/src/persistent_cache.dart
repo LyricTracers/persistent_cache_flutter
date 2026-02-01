@@ -48,6 +48,7 @@ class _CacheIndexItem {
   final DateTime createTime;
   final int size;
   final bool permanent;
+  final String? group;
 
   _CacheIndexItem({
     required this.key,
@@ -55,6 +56,7 @@ class _CacheIndexItem {
     required this.createTime,
     required this.size,
     this.permanent = false,
+    this.group,
   });
 
   Map<String, dynamic> toJson() {
@@ -64,6 +66,7 @@ class _CacheIndexItem {
       'createTime': createTime.toIso8601String(),
       'size': size,
       'permanent': permanent,
+      'group': group,
     };
   }
 
@@ -74,6 +77,7 @@ class _CacheIndexItem {
       createTime: DateTime.parse(json['createTime'] as String),
       size: json['size'] as int,
       permanent: json['permanent'] as bool? ?? false,
+      group: json['group'] as String?,
     );
   }
 
@@ -207,6 +211,7 @@ class PersistentCache<T> {
     T value, {
     Duration? duration,
     bool permanent = false,
+    String? group,
     void Function(T value, String key)? onExpire,
   }) async {
     final expireTime = duration != null
@@ -230,6 +235,7 @@ class PersistentCache<T> {
       createTime: entry.createTime,
       size: size,
       permanent: permanent,
+      group: group,
     );
 
     try {
@@ -341,6 +347,14 @@ class PersistentCache<T> {
   Future<int> getTotalSize() async {
     await _cleanExpired();
     return _sortedByExpire.fold<int>(0, (sum, item) => sum + item.size);
+  }
+
+  List<_CacheIndexItem> getAllIndexItems() {
+    return List.from(_sortedByExpire);
+  }
+
+  List<String> getAllKeys() {
+    return _index.keys.toList();
   }
 
   Future<void> dispose() async {

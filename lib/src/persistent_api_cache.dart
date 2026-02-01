@@ -67,14 +67,12 @@ class CachedResponse<T> {
   final DateTime timestamp;
   final int statusCode;
   final bool permanent;
-  final String? group;
 
   CachedResponse({
     required this.data,
     required this.timestamp,
     required this.statusCode,
     this.permanent = false,
-    this.group,
   });
 
   bool get isExpired {
@@ -87,7 +85,6 @@ class CachedResponse<T> {
       'timestamp': timestamp.toIso8601String(),
       'statusCode': statusCode,
       'permanent': permanent,
-      'group': group,
     };
   }
 
@@ -97,7 +94,6 @@ class CachedResponse<T> {
       timestamp: DateTime.parse(json['timestamp'] as String),
       statusCode: json['statusCode'] as int,
       permanent: json['permanent'] as bool? ?? false,
-      group: json['group'] as String?,
     );
   }
 }
@@ -134,13 +130,12 @@ class PersistentApiCache<T> {
 
   Future<void> _restoreGroups() async {
     _groups.clear();
-    final all = await _cache.getAll();
-    for (final entry in all.entries) {
-      final cachedResponse = entry.value;
-      if (cachedResponse.group != null) {
-        _groups.putIfAbsent(cachedResponse.group!, () => []);
-        if (!_groups[cachedResponse.group]!.contains(entry.key)) {
-          _groups[cachedResponse.group]!.add(entry.key);
+    final indexItems = _cache.getAllIndexItems();
+    for (final item in indexItems) {
+      if (item.group != null) {
+        _groups.putIfAbsent(item.group!, () => []);
+        if (!_groups[item.group]!.contains(item.key)) {
+          _groups[item.group]!.add(item.key);
         }
       }
     }
@@ -183,7 +178,6 @@ class PersistentApiCache<T> {
       timestamp: DateTime.now(),
       statusCode: statusCode,
       permanent: permanent,
-      group: group,
     );
 
     await _cache.add(
@@ -191,9 +185,10 @@ class PersistentApiCache<T> {
       cachedResponse,
       duration: cacheDuration,
       permanent: permanent,
+      group: group,
       onExpire: (value, k) {
-        if (group != null) {
-          _groups[group]?.remove(k);
+        for (final group in _groups.values.toList()) {
+          group.remove(k);
         }
       },
     );
