@@ -102,7 +102,8 @@ class PersistentApiCache<T> {
   final PersistentCache<CachedResponse<T>> _cache;
   final CacheOptions _options;
   final CacheStats _stats = CacheStats();
-  final Map<String, List<String>> _groups = {};
+  final Map<String, Set<String>> _groups = {};
+  final Map<String, String?> _keyToGroup = {};
 
   PersistentApiCache(
     String cacheName, {
@@ -130,13 +131,13 @@ class PersistentApiCache<T> {
 
   Future<void> _restoreGroups() async {
     _groups.clear();
+    _keyToGroup.clear();
     final indexItems = _cache.getAllIndexItems();
     for (final item in indexItems) {
       if (item.group != null) {
-        _groups.putIfAbsent(item.group!, () => []);
-        if (!_groups[item.group]!.contains(item.key)) {
-          _groups[item.group]!.add(item.key);
-        }
+        _groups.putIfAbsent(item.group!, () => <String>{});
+        _groups[item.group!]!.add(item.key);
+        _keyToGroup[item.key] = item.group;
       }
     }
   }
@@ -187,20 +188,22 @@ class PersistentApiCache<T> {
       permanent: permanent,
       group: group,
       onExpire: (value, k) {
-        for (final group in _groups.values.toList()) {
-          group.remove(k);
+        final group = _keyToGroup[k];
+        if (group != null) {
+          _groups[group]?.remove(k);
+          _keyToGroup.remove(k);
         }
       },
     );
 
+    final oldGroup = _keyToGroup[key];
+
     if (group != null) {
-      _groups.putIfAbsent(group, () => []);
-      if (!_groups[group]!.contains(key)) {
-        _groups[group]!.add(key);
-      }
+      _groups.putIfAbsent(group, () => <String>{});
+      _groups[group]!.add(key);
+      _keyToGroup[key] = group;
     }
 
-    final oldGroup = getGroupKeyByCacheKey(key);
     if (oldGroup != null && oldGroup != group) {
       _groups[oldGroup]?.remove(key);
     }
@@ -208,16 +211,19 @@ class PersistentApiCache<T> {
 
   Future<void> delete(String key) async {
     await _cache.delete(key);
-    for (final group in _groups.values.toList()) {
-      group.remove(key);
+    final group = _keyToGroup[key];
+    if (group != null) {
+      _groups[group]?.remove(key);
+      _keyToGroup.remove(key);
     }
   }
 
   Future<void> clearGroup(String group) async {
     final keys = _groups[group];
     if (keys != null) {
-      for (final key in keys.toList()) {
+      for (final key in keys) {
         await _cache.delete(key);
+        _keyToGroup.remove(key);
       }
       _groups.remove(group);
     }
@@ -226,6 +232,7 @@ class PersistentApiCache<T> {
   Future<void> clear() async {
     await _cache.clear();
     _groups.clear();
+    _keyToGroup.clear();
   }
 
   void resetStats() {
@@ -246,16 +253,11 @@ class PersistentApiCache<T> {
   }
 
   List<String> getGroupKeys(String group) {
-    return _groups[group] ?? [];
+    return _groups[group]?.toList() ?? [];
   }
 
   String? getGroupKeyByCacheKey(String cacheKey) {
-    for (final entry in _groups.entries) {
-      if (entry.value.contains(cacheKey)) {
-        return entry.key;
-      }
-    }
-    return null;
+    return _keyToGroup[cacheKey];
   }
 
   Future<Map<String, T>> getGroupDataByCacheKey(String cacheKey) async {
@@ -264,7 +266,7 @@ class PersistentApiCache<T> {
       return {};
     }
 
-    final keys = _groups[group] ?? [];
+    final keys = _groups[group] ?? <String>{};
     final result = <String, T>{};
 
     for (final key in keys) {
