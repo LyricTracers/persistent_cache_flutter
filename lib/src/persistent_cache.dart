@@ -315,12 +315,15 @@ class PersistentCache<T> {
   }
 
   Future<void> clear() async {
-    for (final key in _index.keys.toList()) {
-      await _deleteCacheFile(key);
-    }
+    try {
+      final cacheDir = Directory(_getCacheDirPath());
+      if (await cacheDir.exists()) {
+        await cacheDir.delete(recursive: true);
+      }
+      await cacheDir.create(recursive: true);
+    } catch (e) {}
     _index.clear();
     _sortedByExpire.clear();
-    await _saveIndex();
   }
 
   Future<List<String>> getKeys() async {
