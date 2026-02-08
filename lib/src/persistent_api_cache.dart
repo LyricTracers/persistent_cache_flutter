@@ -256,6 +256,10 @@ class PersistentApiCache<T> {
     return _groups[group]?.toList() ?? [];
   }
 
+  List<String> getAllGroups() {
+    return _groups.keys.toList();
+  }
+
   String? getGroupKeyByCacheKey(String cacheKey) {
     return _keyToGroup[cacheKey];
   }
