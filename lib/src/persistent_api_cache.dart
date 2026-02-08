@@ -252,11 +252,11 @@ class PersistentApiCache<T> {
     return await _cache.has(key);
   }
 
-  List<String> getGroupKeys(String group) {
+  List<String> getCacheKeysInGroup(String group) {
     return _groups[group]?.toList() ?? [];
   }
 
-  List<String> getAllGroups() {
+  List<String> getAllGroupKeys() {
     return _groups.keys.toList();
   }
 
