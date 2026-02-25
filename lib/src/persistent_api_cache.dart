@@ -284,6 +284,8 @@ class PersistentApiCache<T> {
   }
 
   Future<void> dispose() async {
+    _groups.clear();
+    _keyToGroup.clear();
     await _cache.dispose();
   }
 }
