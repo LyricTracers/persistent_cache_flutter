@@ -260,7 +260,7 @@ class PersistentApiCache<T> {
       return {};
     }
 
-    final keys = _groups[group] ?? <String>{};
+    final keys = _groups[group]?.toList() ?? <String>[];
     final result = <String, T>{};
 
     for (final key in keys) {

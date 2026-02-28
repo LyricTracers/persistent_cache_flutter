@@ -266,7 +266,8 @@ class PersistentCache<T> {
     await _cleanExpired();
     final result = <String, T>{};
 
-    for (final key in _indexBox!.keys) {
+    final keys = _indexBox!.keys.toList();
+    for (final key in keys) {
       final value = await get(key as String);
       if (value != null) {
         result[key] = value;
