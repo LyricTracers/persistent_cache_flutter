@@ -1,46 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
-import 'package:path/path.dart';
 import 'package:crypto/crypto.dart';
+import 'package:hive_flutter/hive_flutter.dart';
 
 typedef CacheEncoder<T> = dynamic Function(T value);
 typedef CacheDecoder<T> = T Function(dynamic json);
 
-class CacheEntry<T> {
-  final T value;
-  final DateTime expireTime;
-  final DateTime createTime;
-  final int size;
-  final bool permanent;
-
-  CacheEntry({
-    required this.value,
-    required this.expireTime,
-    required this.size,
-    this.permanent = false,
-  }) : createTime = DateTime.now();
-
-  bool get isExpired => permanent ? false : DateTime.now().isAfter(expireTime);
-
-  Map<String, dynamic> toJson() {
-    return {
-      'expireTime': expireTime.toIso8601String(),
-      'createTime': createTime.toIso8601String(),
-      'size': size,
-      'permanent': permanent,
-    };
-  }
-
-  factory CacheEntry.fromJson(Map<String, dynamic> json) {
-    return CacheEntry(
-      value: null as T,
-      expireTime: DateTime.parse(json['expireTime'] as String),
-      size: json['size'] as int,
-      permanent: json['permanent'] as bool? ?? false,
-    );
-  }
-}
+bool _hiveInitialized = false;
 
 class _CacheIndexItem {
   final String key;
@@ -86,124 +52,88 @@ class _CacheIndexItem {
 
 class PersistentCache<T> {
   final String _cacheName;
-  final Directory _cacheDir;
-  final Map<String, _CacheIndexItem> _index = {};
-  final List<_CacheIndexItem> _sortedByExpire = [];
+  late Box<dynamic> _cacheBox;
+  late Box<dynamic> _indexBox;
   final CacheEncoder<T>? _encoder;
   final CacheDecoder<T>? _decoder;
+  final Map<String, void Function(T value, String key)> _onExpireCallbacks;
   bool _initialized = false;
 
   PersistentCache({
     required String cacheName,
-    Directory? cacheDir,
     CacheEncoder<T>? encoder,
     CacheDecoder<T>? decoder,
   })  : _cacheName = cacheName,
-        _cacheDir = cacheDir ?? Directory.systemTemp,
         _encoder = encoder,
-        _decoder = decoder;
+        _decoder = decoder,
+        _onExpireCallbacks = {};
 
   Future<void> init() async {
     if (_initialized) return;
 
     try {
-      await _cacheDir.create(recursive: true);
-      await _loadIndex();
-      _sortByExpire();
+      if (!_hiveInitialized) {
+        await Hive.initFlutter();
+        _hiveInitialized = true;
+      }
+      _cacheBox = await Hive.openBox('${_cacheName}_cache');
+      _indexBox = await Hive.openBox('${_cacheName}_index');
       await _cleanExpired();
       _initialized = true;
     } catch (e) {
       _initialized = true;
+      rethrow;
     }
   }
 
-  String _getCacheDirPath() {
-    return join(_cacheDir.path, _cacheName);
-  }
-
-  String _getIndexPath() {
-    return join(_getCacheDirPath(), 'index.json');
-  }
-
-  String _getDataFilePath(String key) {
-    final hash = sha256.convert(utf8.encode(key)).toString();
-    return join(_getCacheDirPath(), '$hash.dat');
-  }
-
-  Future<void> _loadIndex() async {
-    final indexFile = File(_getIndexPath());
-    if (!await indexFile.exists()) {
-      return;
-    }
-
-    try {
-      final content = await indexFile.readAsString();
-      if (content.isEmpty) return;
-
-      final json = jsonDecode(content) as List<dynamic>;
-      for (final item in json) {
-        final indexItem =
-            _CacheIndexItem.fromJson(item as Map<String, dynamic>);
-        _index[indexItem.key] = indexItem;
-        _sortedByExpire.add(indexItem);
-      }
-    } catch (e) {
-      _index.clear();
-      _sortedByExpire.clear();
-    }
-  }
-
-  Future<void> _saveIndex() async {
-    try {
-      final indexFile = File(_getIndexPath());
-      final jsonList = _sortedByExpire.map((item) => item.toJson()).toList();
-      final jsonString = jsonEncode(jsonList);
-      await indexFile.writeAsString(jsonString);
-    } catch (e) {}
-  }
-
-  void _sortByExpire() {
-    _sortedByExpire.sort((a, b) {
-      if (a.permanent && !b.permanent) return 1;
-      if (!a.permanent && b.permanent) return -1;
-      if (a.permanent && b.permanent) return 0;
-      return a.expireTime.compareTo(b.expireTime);
-    });
+  String _getHash(String key) {
+    return sha256.convert(utf8.encode(key)).toString();
   }
 
   Future<void> _cleanExpired() async {
-    final now = DateTime.now();
-    final expiredKeys = <String>[];
+    final keysToDelete = <String>[];
 
-    for (int i = 0; i < _sortedByExpire.length; i++) {
-      final item = _sortedByExpire[i];
-      if (!item.permanent && now.isAfter(item.expireTime)) {
-        expiredKeys.add(item.key);
-      } else {
-        break;
+    for (final key in _indexBox.keys) {
+      final indexData = _indexBox.get(key) as Map<String, dynamic>?;
+      if (indexData == null) continue;
+
+      final indexItem = _CacheIndexItem.fromJson(indexData);
+      if (indexItem.isExpired) {
+        keysToDelete.add(key);
       }
     }
 
-    for (final key in expiredKeys) {
+    for (final key in keysToDelete) {
       await _deleteCacheFile(key);
-      final indexItem = _index.remove(key);
-      if (indexItem != null) {
-        _sortedByExpire.remove(indexItem);
-      }
-    }
-
-    if (expiredKeys.isNotEmpty) {
-      await _saveIndex();
     }
   }
 
   Future<void> _deleteCacheFile(String key) async {
     try {
-      final dataFile = File(_getDataFilePath(key));
-      if (await dataFile.exists()) {
-        await dataFile.delete();
+      final hash = _getHash(key);
+
+      final callback = _onExpireCallbacks[key];
+      if (callback != null) {
+        final content = _cacheBox.get(hash) as String?;
+        if (content != null) {
+          try {
+            final decoded = jsonDecode(content);
+            final value = _decoder != null ? _decoder!(decoded) : decoded as T;
+            callback(value, key);
+          } catch (e) {}
+        }
+        _onExpireCallbacks.remove(key);
       }
+
+      await _cacheBox.delete(hash);
+      await _indexBox.delete(key);
     } catch (e) {}
+  }
+
+  Future<void> _ensureInitialized() async {
+    if (!_initialized) {
+      await init();
+    }
   }
 
   Future<void> add(
@@ -214,6 +144,8 @@ class PersistentCache<T> {
     String? group,
     void Function(T value, String key)? onExpire,
   }) async {
+    await _ensureInitialized();
+
     final expireTime = duration != null
         ? DateTime.now().add(duration)
         : DateTime.now().add(const Duration(days: 365));
@@ -221,76 +153,59 @@ class PersistentCache<T> {
     final valueToEncode = _encoder != null ? _encoder!(value) : value;
     final valueJson = jsonEncode(valueToEncode);
     final size = valueJson.length;
-
-    final entry = CacheEntry<T>(
-      value: value,
-      expireTime: expireTime,
-      size: size,
-      permanent: permanent,
-    );
+    final createTime = DateTime.now();
 
     final indexItem = _CacheIndexItem(
       key: key,
       expireTime: expireTime,
-      createTime: entry.createTime,
+      createTime: createTime,
       size: size,
       permanent: permanent,
       group: group,
     );
 
     try {
-      final cacheDirPath = _getCacheDirPath();
-      final cacheDir = Directory(cacheDirPath);
-      if (!await cacheDir.exists()) {
-        await cacheDir.create(recursive: true);
+      final hash = _getHash(key);
+      await _cacheBox.put(hash, valueJson);
+      await _indexBox.put(key, indexItem.toJson());
+
+      if (onExpire != null) {
+        _onExpireCallbacks[key] = onExpire;
       }
 
-      final dataFile = File(_getDataFilePath(key));
-      await dataFile.writeAsString(valueJson);
-
-      final existingIndex = _index[key];
-      if (existingIndex != null) {
-        _sortedByExpire.remove(existingIndex);
-      }
-
-      _index[key] = indexItem;
-      _sortedByExpire.add(indexItem);
-      _sortByExpire();
       await _cleanExpired();
-      await _saveIndex();
     } catch (e) {
       rethrow;
     }
   }
 
   Future<void> delete(String key) async {
+    await _ensureInitialized();
     await _deleteCacheFile(key);
-    final indexItem = _index.remove(key);
-    if (indexItem != null) {
-      _sortedByExpire.remove(indexItem);
-    }
-    await _saveIndex();
   }
 
   Future<T?> get(String key) async {
-    final indexItem = _index[key];
-    if (indexItem == null) {
+    await _ensureInitialized();
+
+    final indexData = _indexBox.get(key) as Map<String, dynamic>?;
+    if (indexData == null) {
       return null;
     }
 
+    final indexItem = _CacheIndexItem.fromJson(indexData);
     if (indexItem.isExpired) {
       await delete(key);
       return null;
     }
 
     try {
-      final dataFile = File(_getDataFilePath(key));
-      if (!await dataFile.exists()) {
+      final hash = _getHash(key);
+      final content = _cacheBox.get(hash) as String?;
+      if (content == null) {
         await delete(key);
         return null;
       }
 
-      final content = await dataFile.readAsString();
       final decoded = jsonDecode(content);
       return _decoder != null ? _decoder!(decoded) : decoded as T;
     } catch (e) {
@@ -300,43 +215,46 @@ class PersistentCache<T> {
   }
 
   Future<bool> has(String key) async {
-    final indexItem = _index[key];
-    if (indexItem == null) {
+    await _ensureInitialized();
+
+    final indexData = _indexBox.get(key) as Map<String, dynamic>?;
+    if (indexData == null) {
       return false;
     }
 
+    final indexItem = _CacheIndexItem.fromJson(indexData);
     if (indexItem.isExpired) {
       await delete(key);
       return false;
     }
 
-    final dataFile = File(_getDataFilePath(key));
-    return await dataFile.exists();
+    final hash = _getHash(key);
+    return _cacheBox.containsKey(hash);
   }
 
   Future<void> clear() async {
+    await _ensureInitialized();
+
     try {
-      final cacheDir = Directory(_getCacheDirPath());
-      if (await cacheDir.exists()) {
-        await cacheDir.delete(recursive: true);
-      }
-      await cacheDir.create(recursive: true);
+      _onExpireCallbacks.clear();
+      await _cacheBox.clear();
+      await _indexBox.clear();
     } catch (e) {}
-    _index.clear();
-    _sortedByExpire.clear();
   }
 
   Future<List<String>> getKeys() async {
+    await _ensureInitialized();
     await _cleanExpired();
-    return _index.keys.toList();
+    return _indexBox.keys.cast<String>().toList();
   }
 
   Future<Map<String, T>> getAll() async {
+    await _ensureInitialized();
     await _cleanExpired();
     final result = <String, T>{};
 
-    for (final key in _index.keys) {
-      final value = await get(key);
+    for (final key in _indexBox.keys) {
+      final value = await get(key as String);
       if (value != null) {
         result[key] = value;
       }
@@ -345,28 +263,51 @@ class PersistentCache<T> {
     return result;
   }
 
-  int get size => _index.length;
+  Future<int> get size async {
+    await _ensureInitialized();
+    return _indexBox.length;
+  }
 
   Future<int> getTotalSize() async {
+    await _ensureInitialized();
     await _cleanExpired();
-    return _sortedByExpire.fold<int>(0, (sum, item) => sum + item.size);
+    int totalSize = 0;
+
+    for (final key in _indexBox.keys) {
+      final indexData = _indexBox.get(key) as Map<String, dynamic>?;
+      if (indexData != null) {
+        totalSize += indexData['size'] as int? ?? 0;
+      }
+    }
+
+    return totalSize;
   }
 
   List<_CacheIndexItem> getAllIndexItems() {
-    return List.from(_sortedByExpire);
-  }
+    final items = <_CacheIndexItem>[];
 
-  List<String> getAllKeys() {
-    return _index.keys.toList();
+    for (final key in _indexBox.keys) {
+      final indexData = _indexBox.get(key) as Map<String, dynamic>?;
+      if (indexData != null) {
+        items.add(_CacheIndexItem.fromJson(indexData));
+      }
+    }
+
+    items.sort((a, b) {
+      if (a.permanent && !b.permanent) return -1;
+      if (!a.permanent && b.permanent) return 1;
+      if (a.permanent && b.permanent) return 0;
+      return a.expireTime.compareTo(b.expireTime);
+    });
+
+    return items;
   }
 
   Future<void> dispose() async {
-    await clear();
     try {
-      final cacheDir = Directory(_getCacheDirPath());
-      if (await cacheDir.exists()) {
-        await cacheDir.delete(recursive: true);
-      }
+      _onExpireCallbacks.clear();
+      await _cacheBox.close();
+      await _indexBox.close();
     } catch (e) {}
   }
 }

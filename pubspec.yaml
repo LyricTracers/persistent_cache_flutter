@@ -1,5 +1,5 @@
 name: persistent_cache_flutter
-description: A persistent cache library for Flutter with file-based storage and expiration support.
+description: A high-performance persistent cache library for Flutter using Hive with expiration support and group management.
 version: 1.0.0
 homepage: https://github.com/yourusername/persistent_cache_flutter
 repository: https://github.com/yourusername/persistent_cache_flutter
@@ -11,8 +11,9 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  path: ^1.9.1
   crypto: ^3.0.7
+  hive: ^2.2.3
+  hive_flutter: ^1.1.0
 
 dev_dependencies:
   flutter_test:
