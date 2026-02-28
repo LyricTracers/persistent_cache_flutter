@@ -5,6 +5,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 
 typedef CacheEncoder<T> = dynamic Function(T value);
 typedef CacheDecoder<T> = T Function(dynamic json);
+typedef CacheDeleteCallback = void Function(String key, String? group);
 
 bool _hiveInitialized = false;
 
@@ -52,21 +53,26 @@ class _CacheIndexItem {
 
 class PersistentCache<T> {
   final String _cacheName;
-  late Box<dynamic> _cacheBox;
-  late Box<dynamic> _indexBox;
+  Box<dynamic>? _cacheBox;
+  Box<dynamic>? _indexBox;
   final CacheEncoder<T>? _encoder;
   final CacheDecoder<T>? _decoder;
-  final Map<String, void Function(T value, String key)> _onExpireCallbacks;
+  CacheDeleteCallback? _onDelete;
   bool _initialized = false;
 
   PersistentCache({
     required String cacheName,
     CacheEncoder<T>? encoder,
     CacheDecoder<T>? decoder,
+    CacheDeleteCallback? onDelete,
   })  : _cacheName = cacheName,
         _encoder = encoder,
         _decoder = decoder,
-        _onExpireCallbacks = {};
+        _onDelete = onDelete;
+
+  void setOnDeleteCallback(CacheDeleteCallback? callback) {
+    _onDelete = callback;
+  }
 
   Future<void> init() async {
     if (_initialized) return;
@@ -81,7 +87,7 @@ class PersistentCache<T> {
       await _cleanExpired();
       _initialized = true;
     } catch (e) {
-      _initialized = true;
+      _initialized = false;
       rethrow;
     }
   }
@@ -91,15 +97,17 @@ class PersistentCache<T> {
   }
 
   Future<void> _cleanExpired() async {
+    if (_indexBox == null) return;
+
     final keysToDelete = <String>[];
 
-    for (final key in _indexBox.keys) {
-      final indexData = _indexBox.get(key) as Map<String, dynamic>?;
+    for (final key in _indexBox!.keys) {
+      final indexData = _indexBox!.get(key) as Map<String, dynamic>?;
       if (indexData == null) continue;
 
       final indexItem = _CacheIndexItem.fromJson(indexData);
       if (indexItem.isExpired) {
-        keysToDelete.add(key);
+        keysToDelete.add(key as String);
       }
     }
 
@@ -109,24 +117,18 @@ class PersistentCache<T> {
   }
 
   Future<void> _deleteCacheFile(String key) async {
+    if (_cacheBox == null || _indexBox == null) return;
+
     try {
+      final indexData = _indexBox!.get(key) as Map<String, dynamic>?;
+      final group =
+          indexData != null ? _CacheIndexItem.fromJson(indexData).group : null;
+
       final hash = _getHash(key);
+      await _cacheBox!.delete(hash);
+      await _indexBox!.delete(key);
 
-      final callback = _onExpireCallbacks[key];
-      if (callback != null) {
-        final content = _cacheBox.get(hash) as String?;
-        if (content != null) {
-          try {
-            final decoded = jsonDecode(content);
-            final value = _decoder != null ? _decoder!(decoded) : decoded as T;
-            callback(value, key);
-          } catch (e) {}
-        }
-        _onExpireCallbacks.remove(key);
-      }
-
-      await _cacheBox.delete(hash);
-      await _indexBox.delete(key);
+      _onDelete?.call(key, group);
     } catch (e) {}
   }
 
@@ -142,7 +144,6 @@ class PersistentCache<T> {
     Duration? duration,
     bool permanent = false,
     String? group,
-    void Function(T value, String key)? onExpire,
   }) async {
     await _ensureInitialized();
 
@@ -166,13 +167,8 @@ class PersistentCache<T> {
 
     try {
       final hash = _getHash(key);
-      await _cacheBox.put(hash, valueJson);
-      await _indexBox.put(key, indexItem.toJson());
-
-      if (onExpire != null) {
-        _onExpireCallbacks[key] = onExpire;
-      }
-
+      await _cacheBox!.put(hash, valueJson);
+      await _indexBox!.put(key, indexItem.toJson());
       await _cleanExpired();
     } catch (e) {
       rethrow;
@@ -187,7 +183,7 @@ class PersistentCache<T> {
   Future<T?> get(String key) async {
     await _ensureInitialized();
 
-    final indexData = _indexBox.get(key) as Map<String, dynamic>?;
+    final indexData = _indexBox!.get(key) as Map<String, dynamic>?;
     if (indexData == null) {
       return null;
     }
@@ -200,7 +196,7 @@ class PersistentCache<T> {
 
     try {
       final hash = _getHash(key);
-      final content = _cacheBox.get(hash) as String?;
+      final content = _cacheBox!.get(hash) as String?;
       if (content == null) {
         await delete(key);
         return null;
@@ -217,7 +213,7 @@ class PersistentCache<T> {
   Future<bool> has(String key) async {
     await _ensureInitialized();
 
-    final indexData = _indexBox.get(key) as Map<String, dynamic>?;
+    final indexData = _indexBox!.get(key) as Map<String, dynamic>?;
     if (indexData == null) {
       return false;
     }
@@ -229,23 +225,31 @@ class PersistentCache<T> {
     }
 
     final hash = _getHash(key);
-    return _cacheBox.containsKey(hash);
+    return _cacheBox!.containsKey(hash);
   }
 
   Future<void> clear() async {
     await _ensureInitialized();
 
     try {
-      _onExpireCallbacks.clear();
-      await _cacheBox.clear();
-      await _indexBox.clear();
+      if (_onDelete != null) {
+        for (final key in _indexBox!.keys) {
+          final indexData = _indexBox!.get(key) as Map<String, dynamic>?;
+          final group = indexData != null
+              ? _CacheIndexItem.fromJson(indexData).group
+              : null;
+          _onDelete!.call(key as String, group);
+        }
+      }
+      await _cacheBox!.clear();
+      await _indexBox!.clear();
     } catch (e) {}
   }
 
   Future<List<String>> getKeys() async {
     await _ensureInitialized();
     await _cleanExpired();
-    return _indexBox.keys.cast<String>().toList();
+    return _indexBox!.keys.cast<String>().toList();
   }
 
   Future<Map<String, T>> getAll() async {
@@ -253,7 +257,7 @@ class PersistentCache<T> {
     await _cleanExpired();
     final result = <String, T>{};
 
-    for (final key in _indexBox.keys) {
+    for (final key in _indexBox!.keys) {
       final value = await get(key as String);
       if (value != null) {
         result[key] = value;
@@ -263,9 +267,14 @@ class PersistentCache<T> {
     return result;
   }
 
-  Future<int> get size async {
-    await _ensureInitialized();
-    return _indexBox.length;
+  int get size {
+    if (_indexBox == null) return 0;
+    return _indexBox!.length;
+  }
+
+  List<String> getAllKeys() {
+    if (_indexBox == null) return [];
+    return _indexBox!.keys.cast<String>().toList();
   }
 
   Future<int> getTotalSize() async {
@@ -273,8 +282,8 @@ class PersistentCache<T> {
     await _cleanExpired();
     int totalSize = 0;
 
-    for (final key in _indexBox.keys) {
-      final indexData = _indexBox.get(key) as Map<String, dynamic>?;
+    for (final key in _indexBox!.keys) {
+      final indexData = _indexBox!.get(key) as Map<String, dynamic>?;
       if (indexData != null) {
         totalSize += indexData['size'] as int? ?? 0;
       }
@@ -284,10 +293,12 @@ class PersistentCache<T> {
   }
 
   List<_CacheIndexItem> getAllIndexItems() {
+    if (_indexBox == null) return [];
+
     final items = <_CacheIndexItem>[];
 
-    for (final key in _indexBox.keys) {
-      final indexData = _indexBox.get(key) as Map<String, dynamic>?;
+    for (final key in _indexBox!.keys) {
+      final indexData = _indexBox!.get(key) as Map<String, dynamic>?;
       if (indexData != null) {
         items.add(_CacheIndexItem.fromJson(indexData));
       }
@@ -305,9 +316,11 @@ class PersistentCache<T> {
 
   Future<void> dispose() async {
     try {
-      _onExpireCallbacks.clear();
-      await _cacheBox.close();
-      await _indexBox.close();
+      await _cacheBox?.close();
+      await _indexBox?.close();
     } catch (e) {}
+    _cacheBox = null;
+    _indexBox = null;
+    _initialized = false;
   }
 }

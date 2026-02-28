@@ -58,27 +58,24 @@ class CacheOptions {
 class CachedResponse<T> {
   final T data;
   final DateTime timestamp;
-  final DateTime expireTime;
   final int statusCode;
   final bool permanent;
 
   CachedResponse({
     required this.data,
     required this.timestamp,
-    required this.expireTime,
     required this.statusCode,
     this.permanent = false,
   });
 
   bool get isExpired {
-    return permanent ? false : DateTime.now().isAfter(expireTime);
+    return false;
   }
 
   Map<String, dynamic> toJson() {
     return {
       'data': data,
       'timestamp': timestamp.toIso8601String(),
-      'expireTime': expireTime.toIso8601String(),
       'statusCode': statusCode,
       'permanent': permanent,
     };
@@ -88,7 +85,6 @@ class CachedResponse<T> {
     return CachedResponse<T>(
       data: json['data'] as T,
       timestamp: DateTime.parse(json['timestamp'] as String),
-      expireTime: DateTime.parse(json['expireTime'] as String),
       statusCode: json['statusCode'] as int,
       permanent: json['permanent'] as bool? ?? false,
     );
@@ -111,11 +107,18 @@ class PersistentApiCache<T> {
           encoder: (value) => value.toJson(),
           decoder: (json) =>
               CachedResponse<T>.fromJson(json as Map<String, dynamic>),
-        );
+        ) {
+    _cache.setOnDeleteCallback((key, group) {
+      if (group != null) {
+        _groups[group]?.remove(key);
+        _keyToGroup.remove(key);
+      }
+    });
+  }
 
   CacheOptions get options => _options;
   CacheStats get stats => _stats;
-  Future<int> get size => _cache.size;
+  int get size => _cache.size;
 
   bool get enabled => _options.enabled;
 
@@ -137,7 +140,11 @@ class PersistentApiCache<T> {
     }
   }
 
-  Future<T?> get(String key) async {
+  Future<T?> get(
+    String key, {
+    Duration? duration,
+    String? group,
+  }) async {
     if (!enabled) {
       return null;
     }
@@ -165,19 +172,12 @@ class PersistentApiCache<T> {
     }
 
     final cacheDuration = duration ?? _options.defaultDuration;
-    final expireTime = permanent
-        ? DateTime.now().add(const Duration(days: 365))
-        : DateTime.now().add(cacheDuration);
     final cachedResponse = CachedResponse<T>(
       data: data,
       timestamp: DateTime.now(),
-      expireTime: expireTime,
       statusCode: statusCode,
       permanent: permanent,
     );
-
-    final oldGroup = _keyToGroup[key];
-    final isNewKey = oldGroup == null;
 
     await _cache.add(
       key,
@@ -185,25 +185,19 @@ class PersistentApiCache<T> {
       duration: cacheDuration,
       permanent: permanent,
       group: group,
-      onExpire: isNewKey
-          ? (value, k) {
-              final group = _keyToGroup[k];
-              if (group != null) {
-                _groups[group]?.remove(k);
-                _keyToGroup.remove(k);
-              }
-            }
-          : null,
     );
+
+    final oldGroup = _keyToGroup[key];
+
+    if (oldGroup != null && oldGroup != group) {
+      _groups[oldGroup]?.remove(key);
+      _keyToGroup.remove(key);
+    }
 
     if (group != null) {
       _groups.putIfAbsent(group, () => <String>{});
       _groups[group]!.add(key);
       _keyToGroup[key] = group;
-    }
-
-    if (oldGroup != null && oldGroup != group) {
-      _groups[oldGroup]?.remove(key);
     }
   }
 
@@ -216,6 +210,7 @@ class PersistentApiCache<T> {
     if (keys != null) {
       for (final key in keys) {
         await _cache.delete(key);
+        _keyToGroup.remove(key);
       }
       _groups.remove(group);
     }
@@ -237,8 +232,7 @@ class PersistentApiCache<T> {
 
   Future<Map<String, T>> getAll() async {
     final all = await _cache.getAll();
-    return Map.fromEntries(
-        all.entries.map((e) => MapEntry(e.key, e.value.data)));
+    return all.map((key, value) => MapEntry(key, value.data));
   }
 
   Future<bool> has(String key) async {
