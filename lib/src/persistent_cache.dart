@@ -102,10 +102,12 @@ class PersistentCache<T> {
     final keysToDelete = <String>[];
 
     for (final key in _indexBox!.keys) {
-      final indexData = _indexBox!.get(key) as Map<String, dynamic>?;
+      final indexData = _indexBox!.get(key);
       if (indexData == null) continue;
 
-      final indexItem = _CacheIndexItem.fromJson(indexData);
+      final indexItem = _CacheIndexItem.fromJson(
+        Map<String, dynamic>.from(indexData as Map),
+      );
       if (indexItem.isExpired) {
         keysToDelete.add(key as String);
       }
@@ -120,9 +122,12 @@ class PersistentCache<T> {
     if (_cacheBox == null || _indexBox == null) return;
 
     try {
-      final indexData = _indexBox!.get(key) as Map<String, dynamic>?;
-      final group =
-          indexData != null ? _CacheIndexItem.fromJson(indexData).group : null;
+      final indexData = _indexBox!.get(key);
+      final group = indexData != null
+          ? _CacheIndexItem.fromJson(
+              Map<String, dynamic>.from(indexData as Map),
+            ).group
+          : null;
 
       final hash = _getHash(key);
       await _cacheBox!.delete(hash);
@@ -183,12 +188,14 @@ class PersistentCache<T> {
   Future<T?> get(String key) async {
     await _ensureInitialized();
 
-    final indexData = _indexBox!.get(key) as Map<String, dynamic>?;
+    final indexData = _indexBox!.get(key);
     if (indexData == null) {
       return null;
     }
 
-    final indexItem = _CacheIndexItem.fromJson(indexData);
+    final indexItem = _CacheIndexItem.fromJson(
+      Map<String, dynamic>.from(indexData as Map),
+    );
     if (indexItem.isExpired) {
       await delete(key);
       return null;
@@ -213,12 +220,14 @@ class PersistentCache<T> {
   Future<bool> has(String key) async {
     await _ensureInitialized();
 
-    final indexData = _indexBox!.get(key) as Map<String, dynamic>?;
+    final indexData = _indexBox!.get(key);
     if (indexData == null) {
       return false;
     }
 
-    final indexItem = _CacheIndexItem.fromJson(indexData);
+    final indexItem = _CacheIndexItem.fromJson(
+      Map<String, dynamic>.from(indexData as Map),
+    );
     if (indexItem.isExpired) {
       await delete(key);
       return false;
@@ -232,14 +241,14 @@ class PersistentCache<T> {
     await _ensureInitialized();
 
     try {
-      if (_onDelete != null) {
-        for (final key in _indexBox!.keys) {
-          final indexData = _indexBox!.get(key) as Map<String, dynamic>?;
-          final group = indexData != null
-              ? _CacheIndexItem.fromJson(indexData).group
-              : null;
-          _onDelete!.call(key as String, group);
-        }
+      for (final key in _indexBox!.keys) {
+        final indexData = _indexBox!.get(key);
+        final group = indexData != null
+            ? _CacheIndexItem.fromJson(
+                Map<String, dynamic>.from(indexData as Map),
+              ).group
+            : null;
+        _onDelete?.call(key as String, group);
       }
       await _cacheBox!.clear();
       await _indexBox!.clear();
@@ -283,9 +292,10 @@ class PersistentCache<T> {
     int totalSize = 0;
 
     for (final key in _indexBox!.keys) {
-      final indexData = _indexBox!.get(key) as Map<String, dynamic>?;
+      final indexData = _indexBox!.get(key);
       if (indexData != null) {
-        totalSize += indexData['size'] as int? ?? 0;
+        final map = Map<String, dynamic>.from(indexData as Map);
+        totalSize += map['size'] as int? ?? 0;
       }
     }
 
@@ -298,9 +308,11 @@ class PersistentCache<T> {
     final items = <_CacheIndexItem>[];
 
     for (final key in _indexBox!.keys) {
-      final indexData = _indexBox!.get(key) as Map<String, dynamic>?;
+      final indexData = _indexBox!.get(key);
       if (indexData != null) {
-        items.add(_CacheIndexItem.fromJson(indexData));
+        items.add(_CacheIndexItem.fromJson(
+          Map<String, dynamic>.from(indexData as Map),
+        ));
       }
     }
 

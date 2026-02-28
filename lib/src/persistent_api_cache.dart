@@ -105,8 +105,9 @@ class PersistentApiCache<T> {
         _cache = PersistentCache<CachedResponse<T>>(
           cacheName: cacheName,
           encoder: (value) => value.toJson(),
-          decoder: (json) =>
-              CachedResponse<T>.fromJson(json as Map<String, dynamic>),
+          decoder: (json) => CachedResponse<T>.fromJson(
+            Map<String, dynamic>.from(json as Map),
+          ),
         ) {
     _cache.setOnDeleteCallback((key, group) {
       if (group != null) {
@@ -206,13 +207,15 @@ class PersistentApiCache<T> {
   }
 
   Future<void> clearGroup(String group) async {
-    final keys = _groups[group];
+    final keys = _groups[group]?.toList();
     if (keys != null) {
       for (final key in keys) {
         await _cache.delete(key);
-        _keyToGroup.remove(key);
       }
       _groups.remove(group);
+      for (final key in keys) {
+        _keyToGroup.remove(key);
+      }
     }
   }
 
