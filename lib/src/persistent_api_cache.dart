@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'cache_storage_backend.dart';
 import 'persistent_cache.dart';
 
 class CacheStats {
@@ -68,10 +69,6 @@ class CachedResponse<T> {
     this.permanent = false,
   });
 
-  bool get isExpired {
-    return false;
-  }
-
   Map<String, dynamic> toJson() {
     return {
       'data': data,
@@ -95,57 +92,31 @@ class PersistentApiCache<T> {
   final PersistentCache<CachedResponse<T>> _cache;
   final CacheOptions _options;
   final CacheStats _stats = CacheStats();
-  final Map<String, Set<String>> _groups = {};
-  final Map<String, String?> _keyToGroup = {};
 
   PersistentApiCache(
     String cacheName, {
     CacheOptions? options,
+    CacheStorageBackend backend = CacheStorageBackend.hive,
   })  : _options = options ?? const CacheOptions(),
         _cache = PersistentCache<CachedResponse<T>>(
           cacheName: cacheName,
+          backend: backend,
           encoder: (value) => value.toJson(),
           decoder: (json) => CachedResponse<T>.fromJson(
             Map<String, dynamic>.from(json as Map),
           ),
-        ) {
-    _cache.setOnDeleteCallback((key, group) {
-      if (group != null) {
-        _groups[group]?.remove(key);
-        _keyToGroup.remove(key);
-      }
-    });
-  }
+        );
 
   CacheOptions get options => _options;
   CacheStats get stats => _stats;
-  int get size => _cache.size;
 
   bool get enabled => _options.enabled;
 
   Future<void> init() async {
     await _cache.init();
-    await _restoreGroups();
   }
 
-  Future<void> _restoreGroups() async {
-    _groups.clear();
-    _keyToGroup.clear();
-    final indexItems = _cache.getAllIndexItems();
-    for (final item in indexItems) {
-      if (item.group != null) {
-        _groups.putIfAbsent(item.group!, () => <String>{});
-        _groups[item.group!]!.add(item.key);
-        _keyToGroup[item.key] = item.group;
-      }
-    }
-  }
-
-  Future<T?> get(
-    String key, {
-    Duration? duration,
-    String? group,
-  }) async {
+  Future<T?> get(String key, {String? group}) async {
     if (!enabled) {
       return null;
     }
@@ -187,42 +158,18 @@ class PersistentApiCache<T> {
       permanent: permanent,
       group: group,
     );
-
-    final oldGroup = _keyToGroup[key];
-
-    if (oldGroup != null && oldGroup != group) {
-      _groups[oldGroup]?.remove(key);
-      _keyToGroup.remove(key);
-    }
-
-    if (group != null) {
-      _groups.putIfAbsent(group, () => <String>{});
-      _groups[group]!.add(key);
-      _keyToGroup[key] = group;
-    }
   }
 
   Future<void> delete(String key) async {
     await _cache.delete(key);
   }
 
-  Future<void> clearGroup(String group) async {
-    final keys = _groups[group]?.toList();
-    if (keys != null) {
-      for (final key in keys) {
-        await _cache.delete(key);
-      }
-      _groups.remove(group);
-      for (final key in keys) {
-        _keyToGroup.remove(key);
-      }
-    }
-  }
-
   Future<void> clear() async {
     await _cache.clear();
-    _groups.clear();
-    _keyToGroup.clear();
+  }
+
+  Future<void> clearGroup(String group) async {
+    await _cache.clearGroup(group);
   }
 
   void resetStats() {
@@ -242,40 +189,32 @@ class PersistentApiCache<T> {
     return await _cache.has(key);
   }
 
+  Future<int> get size async {
+    return await _cache.size;
+  }
+
+  Future<int> getTotalSize() async {
+    return await _cache.getTotalSize();
+  }
+
   List<String> getCacheKeysInGroup(String group) {
-    return _groups[group]?.toList() ?? [];
+    return _cache.getCacheKeysInGroup(group);
   }
 
   List<String> getAllGroupKeys() {
-    return _groups.keys.toList();
+    return _cache.getAllGroupKeys();
   }
 
   String? getGroupKeyByCacheKey(String cacheKey) {
-    return _keyToGroup[cacheKey];
+    return _cache.getGroupKeyByCacheKey(cacheKey);
   }
 
   Future<Map<String, T>> getGroupDataByCacheKey(String cacheKey) async {
-    final group = getGroupKeyByCacheKey(cacheKey);
-    if (group == null) {
-      return {};
-    }
-
-    final keys = _groups[group]?.toList() ?? <String>[];
-    final result = <String, T>{};
-
-    for (final key in keys) {
-      final entry = await _cache.get(key);
-      if (entry != null) {
-        result[key] = entry.data;
-      }
-    }
-
-    return result;
+    final all = await _cache.getGroupDataByCacheKey(cacheKey);
+    return all.map((key, value) => MapEntry(key, value.data));
   }
 
   Future<void> dispose() async {
-    _groups.clear();
-    _keyToGroup.clear();
     await _cache.dispose();
   }
 }
