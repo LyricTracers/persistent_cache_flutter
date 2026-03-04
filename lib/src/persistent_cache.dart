@@ -54,7 +54,7 @@ class PersistentCache<T> {
     _keyToGroup.clear();
     final indexItems = await _storageBackend!.getAllIndexItems();
     for (final item in indexItems) {
-      if (item.group != null) {
+      if (!item.isExpired && item.group != null) {
         _groups.putIfAbsent(item.group!, () => <String>{});
         _groups[item.group!]!.add(item.key);
         _keyToGroup[item.key] = item.group;
@@ -172,10 +172,12 @@ class PersistentCache<T> {
   }
 
   List<String> getCacheKeysInGroup(String group) {
+    if (_storageBackend == null) return [];
     return _groups[group]?.toList() ?? [];
   }
 
   List<String> getAllGroupKeys() {
+    if (_storageBackend == null) return [];
     return _groups.keys.toList();
   }
 

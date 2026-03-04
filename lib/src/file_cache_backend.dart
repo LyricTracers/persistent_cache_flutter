@@ -319,6 +319,9 @@ class FileCacheBackend implements CacheStorageBackendInterface {
 
   @override
   Future<List<CacheIndexItem>> getAllIndexItems() async {
+    await _ensureInitialized();
+    await _cleanExpired();
+
     if (_indexDir == null) return [];
 
     final items = <CacheIndexItem>[];
@@ -327,9 +330,12 @@ class FileCacheBackend implements CacheStorageBackendInterface {
       if (entity is File && entity.path.endsWith('.json')) {
         try {
           final content = await entity.readAsString();
-          items.add(CacheIndexItem.fromJson(
+          final indexItem = CacheIndexItem.fromJson(
             jsonDecode(content) as Map<String, dynamic>,
-          ));
+          );
+          if (!indexItem.isExpired) {
+            items.add(indexItem);
+          }
         } catch (e) {}
       }
     }
