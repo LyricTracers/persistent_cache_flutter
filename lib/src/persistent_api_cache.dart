@@ -79,8 +79,10 @@ class CachedResponse<T> {
   }
 
   factory CachedResponse.fromJson(Map<String, dynamic> json) {
+    final data = json['data'];
+    final T typedData = data is T ? data : data as T;
     return CachedResponse<T>(
-      data: json['data'] as T,
+      data: typedData,
       timestamp: DateTime.parse(json['timestamp'] as String),
       statusCode: json['statusCode'] as int,
       permanent: json['permanent'] as bool? ?? false,
@@ -116,7 +118,7 @@ class PersistentApiCache<T> {
     await _cache.init();
   }
 
-  Future<T?> get(String key, {String? group}) async {
+  Future<T?> get(String key) async {
     if (!enabled) {
       return null;
     }
