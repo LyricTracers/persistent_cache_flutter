@@ -33,6 +33,7 @@ class PersistentCache<T> {
   }
 
   Future<void> init() async {
+    await _storageBackend?.dispose();
     _storageBackend = switch (_backend) {
       CacheStorageBackend.hive => HiveCacheBackend(cacheName: _cacheName),
       CacheStorageBackend.file => FileCacheBackend(cacheName: _cacheName),
