@@ -1,6 +1,9 @@
 import 'dart:convert';
+import 'dart:io';
+
 import 'package:crypto/crypto.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:path_provider/path_provider.dart';
 import 'cache_storage_backend.dart';
 
 bool _hiveInitialized = false;
@@ -35,8 +38,20 @@ class HiveCacheBackend implements CacheStorageBackendInterface {
       await _cleanExpired();
       _initialized = true;
     } catch (e) {
-      _initialized = false;
-      rethrow;
+      if (e.toString().contains('lock failed')) {
+        final appDocDir = await getApplicationDocumentsDirectory();
+        final lockFile = File('${appDocDir.path}/${_cacheName}_cache.lock');
+        if (await lockFile.exists()) {
+          await lockFile.delete();
+        }
+        _cacheBox = await Hive.openLazyBox('${_cacheName}_cache');
+        _indexBox = await Hive.openLazyBox('${_cacheName}_index');
+        await _cleanExpired();
+        _initialized = true;
+      } else {
+        _initialized = false;
+        rethrow;
+      }
     }
   }
 
