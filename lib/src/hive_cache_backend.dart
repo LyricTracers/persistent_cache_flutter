@@ -6,8 +6,6 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:path_provider/path_provider.dart';
 import 'cache_storage_backend.dart';
 
-bool _hiveInitialized = false;
-
 class HiveCacheBackend implements CacheStorageBackendInterface {
   final String _cacheName;
   Directory? _customCacheDir;
@@ -15,6 +13,7 @@ class HiveCacheBackend implements CacheStorageBackendInterface {
   LazyBox<dynamic>? _indexBox;
   CacheDeleteCallback? _onDelete;
   bool _initialized = false;
+  bool _hiveInitialized = false;
   DateTime? _lastCleanTime;
   static const Duration _cleanInterval = Duration(minutes: 5);
 
@@ -73,11 +72,8 @@ class HiveCacheBackend implements CacheStorageBackendInterface {
     _cacheBox = null;
     _indexBox = null;
     _initialized = false;
-    _lastCleanTime = null;
-  }
-
-  static Future<void> resetGlobalInit() async {
     _hiveInitialized = false;
+    _lastCleanTime = null;
   }
 
   String _getHash(String key) {
