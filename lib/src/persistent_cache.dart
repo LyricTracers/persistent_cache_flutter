@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+
 import 'cache_storage_backend.dart';
 import 'file_cache_backend.dart';
 import 'hive_cache_backend.dart';
@@ -10,6 +12,7 @@ typedef CacheDecoder<T> = T Function(dynamic json);
 class PersistentCache<T> {
   final String _cacheName;
   final CacheStorageBackend _backend;
+  final Directory? _customCacheDir;
   final CacheEncoder<T>? _encoder;
   final CacheDecoder<T>? _decoder;
   final Map<String, Set<String>> _groups = {};
@@ -18,11 +21,13 @@ class PersistentCache<T> {
   PersistentCache({
     required String cacheName,
     CacheStorageBackend? backend,
+    Directory? customCacheDir,
     CacheEncoder<T>? encoder,
     CacheDecoder<T>? decoder,
     CacheDeleteCallback? onDelete,
   })  : _cacheName = cacheName,
         _backend = backend ?? CacheStorageBackend.hive,
+        _customCacheDir = customCacheDir,
         _encoder = encoder,
         _decoder = decoder;
 
@@ -35,8 +40,14 @@ class PersistentCache<T> {
   Future<void> init() async {
     await _storageBackend?.dispose();
     _storageBackend = switch (_backend) {
-      CacheStorageBackend.hive => HiveCacheBackend(cacheName: _cacheName),
-      CacheStorageBackend.file => FileCacheBackend(cacheName: _cacheName),
+      CacheStorageBackend.hive => HiveCacheBackend(
+          cacheName: _cacheName,
+          customCacheDir: _customCacheDir,
+        ),
+      CacheStorageBackend.file => FileCacheBackend(
+          cacheName: _cacheName,
+          customCacheDir: _customCacheDir,
+        ),
     };
 
     await _storageBackend!.init();

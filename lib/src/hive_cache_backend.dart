@@ -10,6 +10,7 @@ bool _hiveInitialized = false;
 
 class HiveCacheBackend implements CacheStorageBackendInterface {
   final String _cacheName;
+  Directory? _customCacheDir;
   LazyBox<dynamic>? _cacheBox;
   LazyBox<dynamic>? _indexBox;
   CacheDeleteCallback? _onDelete;
@@ -17,7 +18,11 @@ class HiveCacheBackend implements CacheStorageBackendInterface {
   DateTime? _lastCleanTime;
   static const Duration _cleanInterval = Duration(minutes: 5);
 
-  HiveCacheBackend({required String cacheName}) : _cacheName = cacheName;
+  HiveCacheBackend({
+    required String cacheName,
+    Directory? customCacheDir,
+  })  : _cacheName = cacheName,
+        _customCacheDir = customCacheDir;
 
   @override
   void setOnDeleteCallback(CacheDeleteCallback? callback) {
@@ -29,8 +34,12 @@ class HiveCacheBackend implements CacheStorageBackendInterface {
     if (_initialized) return;
 
     try {
+      if (_customCacheDir == null) {
+        _customCacheDir = await getApplicationSupportDirectory();
+      }
+
       if (!_hiveInitialized) {
-        await Hive.initFlutter();
+        Hive.init(_customCacheDir!.path);
         _hiveInitialized = true;
       }
       _cacheBox = await Hive.openLazyBox('${_cacheName}_cache');
@@ -39,8 +48,8 @@ class HiveCacheBackend implements CacheStorageBackendInterface {
       _initialized = true;
     } catch (e) {
       if (e.toString().contains('lock failed')) {
-        final appDocDir = await getApplicationDocumentsDirectory();
-        final lockFile = File('${appDocDir.path}/${_cacheName}_cache.lock');
+        final lockFile =
+            File('${_customCacheDir!.path}/${_cacheName}_cache.lock');
         if (await lockFile.exists()) {
           await lockFile.delete();
         }

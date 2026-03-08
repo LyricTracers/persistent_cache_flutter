@@ -6,7 +6,7 @@ import 'cache_storage_backend.dart';
 
 class FileCacheBackend implements CacheStorageBackendInterface {
   final String _cacheName;
-  final Directory? _customCacheDir;
+  Directory? _customCacheDir;
   Directory? _cacheDir;
   Directory? _indexDir;
   CacheDeleteCallback? _onDelete;
@@ -79,16 +79,12 @@ class FileCacheBackend implements CacheStorageBackendInterface {
     if (_initialized) return;
 
     try {
-      if (_customCacheDir != null) {
-        _cacheDir = Directory('${_customCacheDir!.path}/$_cacheName/data');
-        _indexDir = Directory('${_customCacheDir!.path}/$_cacheName/index');
-      } else {
-        final appDir = await getApplicationDocumentsDirectory();
-        _cacheDir =
-            Directory('${appDir.path}/persistent_cache/$_cacheName/data');
-        _indexDir =
-            Directory('${appDir.path}/persistent_cache/$_cacheName/index');
+      if (_customCacheDir == null) {
+        _customCacheDir = await getApplicationSupportDirectory();
       }
+
+      _cacheDir = Directory('${_customCacheDir!.path}/$_cacheName/data');
+      _indexDir = Directory('${_customCacheDir!.path}/$_cacheName/index');
 
       if (!await _cacheDir!.exists()) {
         await _cacheDir!.create(recursive: true);

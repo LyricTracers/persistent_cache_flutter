@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:io';
+
 import 'cache_storage_backend.dart';
 import 'persistent_cache.dart';
 
@@ -99,10 +101,12 @@ class PersistentApiCache<T> {
     String cacheName, {
     CacheOptions? options,
     CacheStorageBackend backend = CacheStorageBackend.hive,
+    Directory? customCacheDir,
   })  : _options = options ?? const CacheOptions(),
         _cache = PersistentCache<CachedResponse<T>>(
           cacheName: cacheName,
           backend: backend,
+          customCacheDir: customCacheDir,
           encoder: (value) => value.toJson(),
           decoder: (json) => CachedResponse<T>.fromJson(
             Map<String, dynamic>.from(json as Map),
