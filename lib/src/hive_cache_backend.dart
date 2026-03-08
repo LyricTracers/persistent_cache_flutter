@@ -52,10 +52,15 @@ class HiveCacheBackend implements CacheStorageBackendInterface {
         if (await lockFile.exists()) {
           await lockFile.delete();
         }
-        _cacheBox = await Hive.openLazyBox('${_cacheName}_cache');
-        _indexBox = await Hive.openLazyBox('${_cacheName}_index');
-        await _cleanExpired();
-        _initialized = true;
+        try {
+          _cacheBox = await Hive.openLazyBox('${_cacheName}_cache');
+          _indexBox = await Hive.openLazyBox('${_cacheName}_index');
+          await _cleanExpired();
+          _initialized = true;
+        } catch (retryError) {
+          _initialized = false;
+          rethrow;
+        }
       } else {
         _initialized = false;
         rethrow;
