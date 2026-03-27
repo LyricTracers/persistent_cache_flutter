@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'dart:io';
+
+import 'package:path_provider/path_provider.dart';
 
 enum CacheStorageBackend { hive, file }
 
@@ -61,3 +64,11 @@ class CacheIndexItem {
 }
 
 typedef CacheDeleteCallback = void Function(String key, String? group);
+
+Future<Directory> getAppBaseDir() async {
+  if (Platform.isAndroid) {
+    final dirs = await getExternalCacheDirectories();
+    return dirs!.first;
+  }
+  return getApplicationSupportDirectory();
+}

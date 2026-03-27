@@ -80,7 +80,7 @@ class FileCacheBackend implements CacheStorageBackendInterface {
 
     try {
       if (_customCacheDir == null) {
-        _customCacheDir = await getApplicationSupportDirectory();
+        _customCacheDir = await getAppBaseDir();
       }
 
       _cacheDir = Directory('${_customCacheDir!.path}/$_cacheName/data');

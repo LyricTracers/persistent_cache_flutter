@@ -34,27 +34,32 @@ class HiveCacheBackend implements CacheStorageBackendInterface {
 
     try {
       if (_customCacheDir == null) {
-        _customCacheDir = await getApplicationSupportDirectory();
+        _customCacheDir = await getAppBaseDir();
+      }
+
+      final hiveDir = Directory('${_customCacheDir!.path}/$_cacheName/hive');
+      if (!await hiveDir.exists()) {
+        await hiveDir.create(recursive: true);
       }
 
       if (!_hiveInitialized) {
-        Hive.init(_customCacheDir!.path);
+        Hive.init(hiveDir.path);
         _hiveInitialized = true;
       }
-      _cacheBox = await Hive.openLazyBox('${_cacheName}_cache');
-      _indexBox = await Hive.openLazyBox('${_cacheName}_index');
+      _cacheBox = await Hive.openLazyBox('cache');
+      _indexBox = await Hive.openLazyBox('index');
       await _cleanExpired();
       _initialized = true;
     } catch (e) {
       if (e.toString().contains('lock failed')) {
         final lockFile =
-            File('${_customCacheDir!.path}/${_cacheName}_cache.lock');
+            File('${_customCacheDir!.path}/$_cacheName/hive/cache.lock');
         if (await lockFile.exists()) {
           await lockFile.delete();
         }
         try {
-          _cacheBox = await Hive.openLazyBox('${_cacheName}_cache');
-          _indexBox = await Hive.openLazyBox('${_cacheName}_index');
+          _cacheBox = await Hive.openLazyBox('cache');
+          _indexBox = await Hive.openLazyBox('index');
           await _cleanExpired();
           _initialized = true;
         } catch (retryError) {
